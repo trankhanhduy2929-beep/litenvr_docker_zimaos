@@ -1534,6 +1534,41 @@ class ApiTests(_AppCase):
         finally:
             self.m.CONFIG["gdrive"] = old
 
+    def test_drive_error_auto_requeue_uses_backoff(self):
+        conn = self.m.db_conn()
+        cam = "drverr"
+        now = time.time()
+        rels = {k: f"{cam}/{k}.mp4" for k in ("due", "later", "retry")}
+        try:
+            for key, status, tries, next_try, auto_tries in (
+                    ("due", "error", 5, now - 1, 1),
+                    ("later", "error", 5, now + 600, 0),
+                    ("retry", "pending", 4, 0, 2)):
+                conn.execute("INSERT OR REPLACE INTO drive_uploads "
+                             "(path, cam_id, name, ts, size, status, error, tries, next_try, auto_tries) "
+                             "VALUES (?, ?, ?, ?, 1, ?, 'lỗi mạng', ?, ?, ?)",
+                             (rels[key], cam, key + ".mp4", now, status, tries,
+                              next_try, auto_tries))
+            conn.commit()
+            with mock.patch.object(self.m, "DRIVE_ERROR_RETRY_BASE", 60), \
+                    mock.patch.object(self.m, "DRIVE_ERROR_RETRY_MAX", 600):
+                self.assertEqual(self.m.drive_requeue_errors(now), 1)
+                row = conn.execute("SELECT status, tries, next_try, auto_tries FROM drive_uploads "
+                                   "WHERE path=?", (rels["due"],)).fetchone()
+                self.assertEqual(tuple(row), ("pending", 0, 0, 2))
+                row = conn.execute("SELECT status, next_try FROM drive_uploads WHERE path=?",
+                                   (rels["later"],)).fetchone()
+                self.assertEqual(tuple(row), ("error", now + 600))
+                row = conn.execute("SELECT * FROM drive_uploads WHERE path=?", (rels["retry"],)).fetchone()
+                self.assertEqual(self.m.drive_mark_retry(conn, row, now, "lỗi mạng"), "error")
+                row = conn.execute("SELECT status, next_try FROM drive_uploads WHERE path=?",
+                                   (rels["retry"],)).fetchone()
+                self.assertEqual(row["status"], "error")
+                self.assertAlmostEqual(float(row["next_try"]), now + 240, places=3)
+        finally:
+            conn.execute("DELETE FROM drive_uploads WHERE cam_id=?", (cam,))
+            conn.commit()
+
     def test_drive_retry_and_skip_one(self):
         cam, name = "drvact", "one.mp4"
         rel = f"{cam}/{name}"
@@ -1546,13 +1581,14 @@ class ApiTests(_AppCase):
             old = time.time() - 120
             os.utime(path, (old, old))
             conn.execute("INSERT OR REPLACE INTO drive_uploads "
-                         "(path, cam_id, name, ts, size, status, error, tries) "
-                         "VALUES (?, ?, ?, ?, 1, 'error', 'x', 3)", (rel, cam, name, old))
+                         "(path, cam_id, name, ts, size, status, error, tries, next_try, auto_tries) "
+                         "VALUES (?, ?, ?, ?, 1, 'error', 'x', 3, 9999999999, 2)", (rel, cam, name, old))
             conn.commit()
             r = self.client.post(f"/api/drive/retry/{cam}/{name}", headers=auth())
             self.assertEqual(r.status_code, 200, r.text)
-            row = conn.execute("SELECT status, tries, error FROM drive_uploads WHERE path=?", (rel,)).fetchone()
-            self.assertEqual(tuple(row), ("pending", 0, ""))
+            row = conn.execute("SELECT status, tries, error, next_try, auto_tries "
+                               "FROM drive_uploads WHERE path=?", (rel,)).fetchone()
+            self.assertEqual(tuple(row), ("pending", 0, "", 0, 0))
             r = self.client.post(f"/api/drive/skip/{cam}/{name}", headers=auth())
             self.assertEqual(r.status_code, 200, r.text)
             row = conn.execute("SELECT status, error FROM drive_uploads WHERE path=?", (rel,)).fetchone()
@@ -3059,8 +3095,8 @@ class DrivePlaybackTests(unittest.TestCase):
         with open(self.path, "wb") as f:
             f.write(_FakeDriveHandler.DATA)
         conn = self.m.db_conn()
-        conn.execute("UPDATE drive_uploads SET status='pending', session_url='', session_size=0, uploaded=0 "
-                     "WHERE path=?", (self.rel,))
+        conn.execute("UPDATE drive_uploads SET status='pending', session_url='', session_size=0, uploaded=0, "
+                     "auto_tries=3 WHERE path=?", (self.rel,))
         conn.commit()
         row = conn.execute("SELECT * FROM drive_uploads WHERE path=?", (self.rel,)).fetchone()
         _FakeDriveHandler.UPLOAD_DROP = True
@@ -3071,6 +3107,7 @@ class DrivePlaybackTests(unittest.TestCase):
         self.assertEqual(row["status"], "done")
         self.assertEqual(row["drive_id"], "uploaded-s1")
         self.assertEqual(row["uploaded"], len(_FakeDriveHandler.DATA))
+        self.assertEqual(row["auto_tries"], 0)
         self.assertEqual(row["session_url"], "")
         self.assertTrue(_FakeDriveHandler.UPLOAD_DROPPED)
 

@@ -43,7 +43,7 @@ mimetypes.add_type("video/mp2t", ".ts")
 NVR_USER = os.environ.get("NVR_USER", "admin")
 NVR_PASS = os.environ.get("NVR_PASS", "admin")
 AUTH_ENABLED = os.environ.get("NVR_AUTH", "on").lower() not in ("off", "0", "false", "no")
-APP_VERSION = (os.environ.get("LITENVR_VERSION") or "1.9.30").strip() or "1.9.30"
+APP_VERSION = (os.environ.get("LITENVR_VERSION") or "1.9.31").strip() or "1.9.31"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _STATIC_CAND = os.path.join(BASE_DIR, "static")
@@ -81,6 +81,8 @@ DRIVE_TICK = float(os.environ.get("NVR_DRIVE_TICK", "20"))
 DRIVE_SCAN_SEC = max(DRIVE_TICK, float(os.environ.get("NVR_DRIVE_SCAN_SEC", "60") or "60"))
 DRIVE_CHUNK = int(os.environ.get("NVR_DRIVE_CHUNK", str(16 * 1024 * 1024)))
 DRIVE_RETRY_BASE = float(os.environ.get("NVR_DRIVE_RETRY_BASE", "60"))
+DRIVE_ERROR_RETRY_BASE = max(300.0, float(os.environ.get("NVR_DRIVE_ERROR_RETRY_BASE", "1800") or "1800"))
+DRIVE_ERROR_RETRY_MAX = max(DRIVE_ERROR_RETRY_BASE, float(os.environ.get("NVR_DRIVE_ERROR_RETRY_MAX", "21600") or "21600"))
 DRIVE_MAX_PARALLEL = 64
 DRIVE_CHUNK_MIN = max(256 * 1024, int(os.environ.get("NVR_DRIVE_CHUNK_MIN", str(256 * 1024))))
 DRIVE_CHUNK_MAX = max(DRIVE_CHUNK_MIN, int(os.environ.get("NVR_DRIVE_CHUNK_MAX", str(32 * 1024 * 1024))))
@@ -800,12 +802,14 @@ def init_db():
             updated REAL,
             session_url TEXT,
             session_size INTEGER,
-            uploaded INTEGER DEFAULT 0
+            uploaded INTEGER DEFAULT 0,
+            auto_tries INTEGER DEFAULT 0
         )
     """)
     drive_cols = {row[1] for row in c.execute("PRAGMA table_info(drive_uploads)").fetchall()}
     for col, decl in (("session_url", "TEXT"), ("session_size", "INTEGER"),
-                      ("uploaded", "INTEGER DEFAULT 0")):
+                      ("uploaded", "INTEGER DEFAULT 0"),
+                      ("auto_tries", "INTEGER DEFAULT 0")):
         if col not in drive_cols:
             c.execute(f"ALTER TABLE drive_uploads ADD COLUMN {col} {decl}")
     c.execute("CREATE INDEX IF NOT EXISTS idx_drive_status ON drive_uploads(status, next_try)")
@@ -8472,7 +8476,7 @@ def drive_process_row(row) -> str:
                                 resume=resume, on_progress=save_progress)
         conn.execute(
             "UPDATE drive_uploads SET status='done', error='', drive_id=?, size=?, tries=0, next_try=0, "
-            "session_url='', session_size=0, uploaded=?, updated=? WHERE path=?",
+            "auto_tries=0, session_url='', session_size=0, uploaded=?, updated=? WHERE path=?",
             (res.get("id") or "", size, size, now, row["path"]))
         conn.commit()
         if cam_drive_target(row["cam_id"]) == "drive" and row["path"] not in locked_paths():
@@ -8518,8 +8522,10 @@ def drive_process_row(row) -> str:
 def drive_mark_retry(conn, row, now: float, err: str) -> str:
     tries = int(row["tries"] or 0) + 1
     if tries >= 5:
-        conn.execute("UPDATE drive_uploads SET status='error', error=?, tries=?, updated=? WHERE path=?",
-                     (err, tries, now, row["path"]))
+        auto_tries = max(0, int(row["auto_tries"] or 0))
+        delay = min(DRIVE_ERROR_RETRY_BASE * (2 ** min(auto_tries, 8)), DRIVE_ERROR_RETRY_MAX)
+        conn.execute("UPDATE drive_uploads SET status='error', error=?, tries=?, next_try=?, updated=? "
+                     "WHERE path=?", (err, tries, now + delay, now, row["path"]))
         conn.commit()
         return "error"
     conn.execute("UPDATE drive_uploads SET status='pending', error=?, tries=?, next_try=?, updated=? WHERE path=?",
@@ -8527,6 +8533,16 @@ def drive_mark_retry(conn, row, now: float, err: str) -> str:
     conn.commit()
     return "pending"
 
+def drive_requeue_errors(now: Optional[float] = None) -> int:
+    """Tự đưa các file lỗi đã hết thời gian chờ về hàng đợi (backoff tăng dần)."""
+    now = time.time() if now is None else float(now)
+    conn = db_conn()
+    cur = conn.execute(
+        "UPDATE drive_uploads SET status='pending', error='', tries=0, next_try=0, "
+        "auto_tries=COALESCE(auto_tries, 0)+1, updated=? "
+        "WHERE status='error' AND (next_try IS NULL OR next_try<=?)", (now, now))
+    conn.commit()
+    return int(cur.rowcount or 0)
 
 _drive_inflight = {}
 _drive_inflight_lock = threading.Lock()
@@ -8578,6 +8594,9 @@ def drive_worker():
             if now - drive_state["last_scan"] >= DRIVE_SCAN_SEC:
                 drive_scan_once()
                 drive_state["last_scan"] = now
+            requeued = drive_requeue_errors(now)
+            if requeued:
+                log_event("info", f"Drive: tự thử lại {requeued} file lỗi")
             if active < parallel:
                 row = db_conn().execute(
                     "SELECT * FROM drive_uploads WHERE status='pending' AND (next_try IS NULL OR next_try<=?) "
@@ -8674,8 +8693,8 @@ def get_drive():
             pass
     counts = drive_counts()
     recent = [dict(r) for r in conn.execute(
-        "SELECT path, cam_id, name, ts, size, status, error, uploaded, updated FROM drive_uploads "
-        "ORDER BY updated DESC LIMIT 30").fetchall()]
+        "SELECT path, cam_id, name, ts, size, status, error, uploaded, updated, next_try, auto_tries "
+        "FROM drive_uploads ORDER BY updated DESC LIMIT 30").fetchall()]
     cameras = [{"id": cid, "name": (c or {}).get("name") or cid,
                 "storage_target": cam_drive_target(cid)}
                for cid, c in CONFIG.get("cameras", {}).items()]
@@ -8914,8 +8933,10 @@ def drive_cleanup_now():
 
 @app.post("/api/drive/retry")
 def drive_retry_errors():
+    now = time.time()
     cur = db_conn().execute(
-        "UPDATE drive_uploads SET status='pending', tries=0, next_try=0, error='' WHERE status='error'")
+        "UPDATE drive_uploads SET status='pending', tries=0, next_try=0, auto_tries=0, error='', "
+        "updated=? WHERE status='error'", (now,))
     db_conn().commit()
     return {"status": "ok", "requeued": cur.rowcount}
 
@@ -8941,8 +8962,8 @@ def drive_retry_one(cam_id: str, fname: str):
     if not os.path.isfile(local_path):
         raise HTTPException(status_code=400, detail="File gốc không còn trên ổ cứng")
     conn = db_conn()
-    conn.execute("UPDATE drive_uploads SET status='pending', tries=0, next_try=0, error='', updated=? "
-                 "WHERE path=?", (time.time(), rel))
+    conn.execute("UPDATE drive_uploads SET status='pending', tries=0, next_try=0, auto_tries=0, "
+                 "error='', updated=? WHERE path=?", (time.time(), rel))
     conn.commit()
     log_event("info", f"Drive: thử lại {rel}", os.path.basename(cam_id))
     return {"status": "ok", "path": rel}

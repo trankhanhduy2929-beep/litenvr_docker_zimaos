@@ -3464,9 +3464,10 @@
         <input type="date" id="drvNowTo" style="width:auto;">
         <button onclick="driveUploadNow()">🔼 Tải lên ngay</button>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
         <button onclick="driveCleanupNow()">🧹 Dọn Drive ngay</button>
         <button onclick="driveRetry()">🔁 Thử lại file lỗi</button>
+        <span style="font-size:12px;color:var(--text-muted);">File lỗi tự thử lại sau ~30 phút (tối đa 6 giờ/lần).</span>
       </div>
       <div id="drvRecent" style="max-height:220px;overflow-y:auto;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);"></div>
       <div style="display:flex;justify-content:flex-end;margin-top:14px;">
@@ -8743,6 +8744,8 @@
         const camName = (d.cameras_all.find(x => x.id === r.cam_id) || {}).name || r.cam_id;
         const pct = r.status === "uploading" && r.size > 0
           ? ` ${Math.max(0, Math.min(100, Math.round((r.uploaded || 0) * 100 / r.size)))}%` : "";
+        const retryTitle = r.status === "error" && r.next_try
+          ? " · tự thử lại " + new Date(r.next_try * 1000).toLocaleString("vi-VN") : "";
         const acts = [];
         if (r.status === "error" || r.status === "skipped") {
           acts.push(`<button type="button" data-drv-act="retry" title="Thử lại file này" aria-label="Thử lại ${esc(r.name)}">🔁</button>`);
@@ -8757,7 +8760,7 @@
           + `<span class="ts" style="flex:none;">${new Date((r.ts || 0) * 1000).toLocaleString("vi-VN")}</span>`
           + `<span style="flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.name)}">${esc(camName)} · ${esc(r.name)}</span>`
           + `<span style="flex:none;">${drvFmtBytes(r.size)}</span>`
-          + `<span style="flex:none;color:${color};" title="${esc(r.error || "")}">${st}${pct}</span>`
+          + `<span style="flex:none;color:${color};" title="${esc((r.error || "") + retryTitle)}">${st}${pct}</span>`
           + (acts.length ? `<span class="drv-row-actions">${acts.join("")}</span>` : "")
           + `</div>`;
       }).join("") : '<div style="padding:10px;color:var(--text-dim);font-size:12.5px;">Chưa có file nào được đưa lên Drive.</div>';
