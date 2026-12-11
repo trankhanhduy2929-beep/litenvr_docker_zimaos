@@ -2,10 +2,20 @@
 
 import { useState } from "react";
 
+const DKORE_PORTAL = "https://dkore.vndns.io.vn/litenvr";
+
 export default function BuyButton({ plan, featured }) {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
   const isFree = Number(plan.price) <= 0;
+
+  if (!isFree) {
+    return (
+      <a className={featured ? "btn primary" : "btn"} href={DKORE_PORTAL}>
+        Mua trên DKore
+      </a>
+    );
+  }
 
   async function submit(event) {
     event.preventDefault();

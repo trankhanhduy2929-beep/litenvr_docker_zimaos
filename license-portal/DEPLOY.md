@@ -53,6 +53,7 @@ Thêm cho Production (và Preview/Development nếu cần):
 | `NEXT_PUBLIC_BANK_OWNER` | chủ tài khoản |
 | `NEXT_PUBLIC_SUPPORT_CONTACT` | Zalo/email hỗ trợ |
 | `NEXT_PUBLIC_LITENVR_URL` | link repo/tài liệu LiteNVR |
+| `DKORE_LITENVR_SECRET` | HMAC secret dùng cho preflight/fulfill từ DKore |
 
 Tạo secret ngẫu nhiên:
 
@@ -80,6 +81,22 @@ curl -X POST https://api-merchant.payos.vn/confirm-webhook \
 
 Webhook đã ký sẽ tự đánh dấu đơn `paid` và cấp key. Chưa cấu hình PayOS thì
 portal chỉ dùng chuyển khoản thủ công (admin tạo key tay).
+
+## 4b. Mua trên DKore
+
+Trang mới: <https://dkore.vndns.io.vn/litenvr>. DKore dùng chung tài khoản
+LiteNVR cũ, hiển thị license/đơn cũ, nhận trial và tạo đơn PayOS mới.
+
+- Trên DKore cần các biến: `LITENVR_PORTAL_INTERNAL_URL`,
+  `LITENVR_PREFLIGHT_URL`, `FULFILLMENT_WEBHOOK_LITENVR`,
+  `FULFILLMENT_SECRET_LITENVR`.
+- Portal LiteNVR cần `DKORE_LITENVR_SECRET` trùng với
+  `FULFILLMENT_SECRET_LITENVR` phía DKore.
+- Endpoint nội bộ: `POST /api/integrations/dkore/preflight` và
+  `POST /api/integrations/dkore/fulfill`. Fulfill tạo order `provider='dkore'`
+  rồi gọi `markOrderPaid()` để cấp key; retry trả cùng key.
+- Dashboard cũ vẫn giữ dữ liệu; nút mua gói trên trang giá cũ đã chuyển sang
+  DKore, trial vẫn chạy trên dữ liệu cũ.
 
 ## 5. Tài khoản và chống lạm dụng
 

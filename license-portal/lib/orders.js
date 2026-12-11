@@ -108,7 +108,7 @@ export async function settlePayosOrder({ orderCode, amount, rawPayload }) {
     : settleMysql(orderCode, options);
 }
 
-async function markPaidD1(orderCode, order) {
+async function markPaidD1(orderCode, order, noteLabel = "Manual order") {
   const expiresAt = expiryFor(getPlan(order.plan));
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const licenseKey = generateLicenseKey();
@@ -117,7 +117,7 @@ async function markPaidD1(orderCode, order) {
         guard("EXISTS(SELECT 1 FROM orders WHERE order_code = ? AND status != 'paid')", [orderCode]),
         {
           sql: "INSERT INTO licenses (license_key, plan, expires_at, note) VALUES (?, ?, ?, ?)",
-          params: [licenseKey, order.plan, expiresAt, `Manual order ${orderCode}`],
+          params: [licenseKey, order.plan, expiresAt, `${noteLabel} ${orderCode}`],
         },
         {
           sql: "UPDATE orders SET status = 'paid', license_key = ?, paid_at = ? WHERE order_code = ? AND status != 'paid'",
@@ -136,7 +136,7 @@ async function markPaidD1(orderCode, order) {
   throw new Error("Không tạo được license key");
 }
 
-async function markPaidMysql(orderCode) {
+async function markPaidMysql(orderCode, noteLabel = "Manual order") {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const licenseKey = generateLicenseKey();
     const conn = await getPool().getConnection();
@@ -157,7 +157,7 @@ async function markPaidMysql(orderCode) {
       }
       await conn.execute(
         "INSERT INTO licenses (license_key, plan, expires_at, note) VALUES (?, ?, ?, ?)",
-        [licenseKey, order.plan, expiryFor(getPlan(order.plan)), `Manual order ${orderCode}`],
+        [licenseKey, order.plan, expiryFor(getPlan(order.plan)), `${noteLabel} ${orderCode}`],
       );
       await conn.execute(
         "UPDATE orders SET status = 'paid', license_key = ?, paid_at = ? WHERE id = ?",
@@ -176,9 +176,9 @@ async function markPaidMysql(orderCode) {
   throw new Error("Không tạo được license key");
 }
 
-export async function markOrderPaid(orderCode) {
+export async function markOrderPaid(orderCode, noteLabel = "Manual order") {
   const order = await currentOrder(orderCode);
   if (!order) return { status: "missing" };
   if (order.status === "paid") return { status: "duplicate", licenseKey: order.license_key };
-  return d1Enabled() ? markPaidD1(orderCode, order) : markPaidMysql(orderCode);
+  return d1Enabled() ? markPaidD1(orderCode, order, noteLabel) : markPaidMysql(orderCode, noteLabel);
 }

@@ -3697,7 +3697,7 @@
       <h3 style="margin-top:0">Bản quyền LiteNVR Pro</h3>
       <div class="license-portal">
         <span>Mua hoặc quản lý license tại</span>
-        <a id="licPortalLink" href="https://litenvr-license.vercel.app" target="_blank" rel="noopener">https://litenvr-license.vercel.app</a>
+        <a id="licPortalLink" href="https://dkore.vndns.io.vn/litenvr" target="_blank" rel="noopener">https://dkore.vndns.io.vn/litenvr</a>
       </div>
       <div style="font-size:12px;color:var(--text-muted);line-height:1.55;margin-bottom:12px;">
         Telegram và mô tả sự kiện AI cần license còn hiệu lực; ntfy và webhook miễn phí.
@@ -7743,7 +7743,7 @@
         document.getElementById("licInstallId").value = lic.installation_id || "";
         document.getElementById("licKey").value = "";
         const portal = document.getElementById("licPortalLink");
-        const portalUrl = lic.server_url || "https://litenvr-license.vercel.app";
+        const portalUrl = lic.portal_url || lic.server_url || "https://dkore.vndns.io.vn/litenvr";
         portal.href = portalUrl;
         portal.textContent = portalUrl;
       } catch (e) {}

@@ -43,7 +43,7 @@ mimetypes.add_type("video/mp2t", ".ts")
 NVR_USER = os.environ.get("NVR_USER", "admin")
 NVR_PASS = os.environ.get("NVR_PASS", "admin")
 AUTH_ENABLED = os.environ.get("NVR_AUTH", "on").lower() not in ("off", "0", "false", "no")
-APP_VERSION = (os.environ.get("LITENVR_VERSION") or "1.9.31").strip() or "1.9.31"
+APP_VERSION = (os.environ.get("LITENVR_VERSION") or "1.9.32").strip() or "1.9.32"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _STATIC_CAND = os.path.join(BASE_DIR, "static")
@@ -453,6 +453,8 @@ DEFAULT_CONFIG = {
         "enforce": True,
         "server_url": (os.environ.get("LITENVR_LICENSE_URL")
                        or "https://litenvr-license.vercel.app").rstrip("/"),
+        "portal_url": (os.environ.get("LITENVR_PORTAL_URL")
+                       or "https://dkore.vndns.io.vn/litenvr").rstrip("/"),
         "key": "",
         "token": "",
         "plan": "",
@@ -4733,6 +4735,8 @@ def _license_cfg() -> dict:
     lic.update(CONFIG.get("license") or {})
     lic["server_url"] = str(lic.get("server_url")
                           or DEFAULT_CONFIG["license"]["server_url"]).strip().rstrip("/")
+    lic["portal_url"] = str(lic.get("portal_url")
+                           or DEFAULT_CONFIG["license"]["portal_url"]).strip().rstrip("/")
     lic["key"] = str(lic.get("key") or "").strip()
     return lic
 
@@ -4882,6 +4886,7 @@ def _license_status() -> dict:
         "expires_at": cfg.get("expires_at", ""),
         "installation_id": cfg.get("installation_id", ""),
         "server_url": cfg.get("server_url", ""),
+        "portal_url": cfg.get("portal_url", ""),
         "has_key": bool(cfg.get("key")),
         "last_check": int(cfg.get("last_check") or 0),
         "last_error": cfg.get("last_error", ""),
