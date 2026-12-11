@@ -889,6 +889,7 @@ class ApiTests(_AppCase):
     def test_license_status_and_activation_cache(self):
         j = self.client.get("/api/license", headers=auth()).json()
         self.assertFalse(j["valid"])
+        self.assertEqual(j["portal_url"], "https://dkore.vndns.io.vn/litenvr")
         self.assertEqual(len(j["installation_id"]), 32)
         old = dict(self.m.CONFIG.get("license") or {})
         fake = {"valid": True, "token": "signed-token", "plan": "monthly",
@@ -906,10 +907,13 @@ class ApiTests(_AppCase):
 
     def test_license_blank_server_uses_default(self):
         old = self.m.CONFIG.get("license")
-        self.m.CONFIG["license"] = {"server_url": ""}
+        self.m.CONFIG["license"] = {"server_url": "", "portal_url": ""}
         try:
-            self.assertEqual(self.m._license_cfg()["server_url"],
+            cfg = self.m._license_cfg()
+            self.assertEqual(cfg["server_url"],
                              "https://litenvr-license.vercel.app")
+            self.assertEqual(cfg["portal_url"],
+                             "https://dkore.vndns.io.vn/litenvr")
         finally:
             if old is None:
                 self.m.CONFIG.pop("license", None)
